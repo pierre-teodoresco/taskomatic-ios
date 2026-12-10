@@ -14,5 +14,6 @@
     <key>UILaunchScreen</key><dict/>
     <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationPortrait</string></array>
     <key>UIBackgroundModes</key><array><string>remote-notification</string><string>fetch</string></array>
+    <key>NSCalendarsFullAccessUsageDescription</key><string>Taskomatic shows your upcoming events during the weekly review so you can prepare ahead. Events are only read on this iPhone.</string>
     <key>BGTaskSchedulerPermittedIdentifiers</key><array><string>com.pierreteodoresco.taskomatic.refresh</string></array>
 </dict></plist>

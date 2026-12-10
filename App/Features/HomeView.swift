@@ -4,6 +4,7 @@ import TaskomaticCore
 struct HomeView: View {
   @Environment(TaskStore.self) private var store
   @Environment(AppSettings.self) private var settings
+  @Environment(AppRuntime.self) private var runtime
   @Environment(\.accessibilityReduceMotion) private var reduceMotion
   @Environment(\.accessibilityVoiceOverEnabled) private var voiceOverEnabled
   @Environment(\.dynamicTypeSize) private var dynamicTypeSize
@@ -16,15 +17,29 @@ struct HomeView: View {
   @State private var pendingUndo: PendingUndo?
   @State private var undoFailed = false
   @State private var completionCount = 0
+  @State private var path = NavigationPath()
+  @State private var reviewPresented = false
+  @State private var ideaPresented = false
+  @State private var domainFilter: UUID?
+  @State private var nextActionItem: TaskItem?
   @FocusState private var quickFocused: Bool
   @Namespace private var filterNamespace
 
   private var text: AppStrings { settings.strings }
 
   var body: some View {
-    NavigationStack {
+    NavigationStack(path: $path) {
       content
         .navigationTitle(text("home.title"))
+        .navigationDestination(for: AppRoute.self) { route in
+          switch route {
+          case .anticipation: AnticipationView()
+          case .domains: DomainsView()
+          case .inbox: InboxView()
+          case .review: EmptyView()
+          }
+        }
+        .navigationDestination(for: UUID.self) { DomainDetailView(domainID: $0) }
         .toolbar {
           ToolbarItem(placement: .topBarTrailing) {
             Button {
@@ -37,27 +52,95 @@ struct HomeView: View {
           }
         }
     }
+    .sheet(isPresented: $reviewPresented) {
+      WeeklyReviewView().preferredColorScheme(colorScheme)
+    }
+    .sheet(isPresented: $ideaPresented) {
+      IdeaCaptureSheet(initialTitle: quickTitle) { quickTitle = "" }
+    }
+    .alert(
+      text("error.title"),
+      isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })
+    ) {
+      Button(text("done")) { store.error = nil }
+    } message: {
+      Text(text(errorKey))
+    }
+    .onChange(of: runtime.route) { _, route in open(route) }
+    .onChange(of: editor == nil && !reviewPresented) { _, closed in
+      if closed { open(runtime.route) }
+    }
+    .onChange(of: store.domains) { _, domains in
+      // A domain deleted here or on another device must not stay selected.
+      if let filter = domainFilter, !domains.contains(where: { $0.id == filter }) {
+        domainFilter = nil
+      }
+    }
+    .onAppear { open(runtime.route) }
+  }
+
+  private var errorKey: String {
+    switch store.error as? TaskStore.StoreError {
+    case .refreshAfterSave: "error.refreshAfterSave"
+    case .tooManyPriorities: "priority.limit"
+    default: "error.save"
+    }
+  }
+
+  /// Opens a notification's destination. A sheet already on screen is closed first, since
+  /// only one sheet can be presented and a pushed screen would be hidden under it.
+  private func open(_ route: AppRoute?) {
+    guard let route else { return }
+    // Never discard an open editor or review: the route waits until they are closed.
+    guard editor == nil, !reviewPresented || route == .review else { return }
+    runtime.route = nil
+    quickFocused = false
+    let covered = settingsPresented || ideaPresented
+    settingsPresented = false
+    ideaPresented = false
+    Task { @MainActor in
+      if covered { try? await Task.sleep(for: .milliseconds(450)) }
+      if route == .review {
+        reviewPresented = true
+      } else {
+        path = NavigationPath([route])
+      }
+    }
   }
 
   private var content: some View {
     TimelineView(.periodic(from: .now, by: 30)) { timeline in
-      let active = store.items.filter { $0.isActive(at: timeline.date, calendar: .current) }
-      let waiting = store.items.filter {
-        $0.recurrence != nil && !$0.isActive(at: timeline.date, calendar: .current)
+      let now = timeline.date
+      let tasks = store.items.filter {
+        !$0.isInbox && (domainFilter == nil || $0.domainID == domainFilter)
+      }
+      let active = TaskOrdering.active(
+        tasks.filter { $0.isActive(at: now, calendar: .current) }, now: now)
+      let waiting = tasks.filter {
+        $0.recurrence != nil && !$0.isActive(at: now, calendar: .current)
       }
       .sorted {
         ($0.nextActivation(calendar: .current) ?? .distantFuture)
           < ($1.nextActivation(calendar: .current) ?? .distantFuture)
       }
-      let completed = store.items.filter { $0.recurrence == nil && $0.completedAt != nil }
+      // Archived ideas stay out of the task archive.
+      let completed = store.items.filter {
+        $0.recurrence == nil && $0.completedAt != nil && !$0.isInbox
+          && (domainFilter == nil || $0.domainID == domainFilter)
+      }
         .sorted { ($0.completedAt ?? .distantPast) > ($1.completedAt ?? .distantPast) }
 
       List {
         Section {
-          VStack(alignment: .leading, spacing: 24) {
+          VStack(alignment: .leading, spacing: 20) {
             Text(text("home.subtitle")).font(.subheadline).foregroundStyle(Theme.secondary)
               .padding(.horizontal, 4)
-            filters(activeCount: active.count)
+            prioritiesCard(now: now)
+            dashboard(now: now)
+            VStack(alignment: .leading, spacing: 10) {
+              filters(activeCount: active.count)
+              if !store.domains.isEmpty { domainChips(now: now) }
+            }
           }
           .plainListRow()
         }
@@ -69,7 +152,12 @@ struct HomeView: View {
           }
         } else {
           if active.isEmpty {
-            Section { emptyState(kind: store.items.isEmpty ? .first : .done).plainListRow() }
+            Section {
+              emptyState(
+                kind: domainFilter != nil
+                  ? .domain : store.items.allSatisfy(\.isInbox) ? .first : .done
+              ).plainListRow()
+            }
           } else {
             taskSection(active, state: .active)
           }
@@ -116,27 +204,20 @@ struct HomeView: View {
     .background(Theme.listCanvas)
     .floatingBottomBar { bottomBar }
     .sheet(item: $editor) { presentation in
-      TaskEditorView(item: presentation.item, initialTitle: presentation.initialTitle) {
+      TaskEditorView(
+        item: presentation.item, initialTitle: presentation.initialTitle,
+        domainID: presentation.domainID
+      ) {
         quickTitle = ""
         completedFilter = false
       }
     }
+    .nextActionPrompt($nextActionItem, strings: text)
     .sheet(isPresented: $settingsPresented) {
       // Forward the window's resolved appearance, including System, to this presentation.
       SettingsView().preferredColorScheme(colorScheme)
     }
     .sensoryFeedback(.success, trigger: completionCount)
-    .alert(
-      text("error.title"),
-      isPresented: Binding(get: { store.error != nil }, set: { if !$0 { store.error = nil } })
-    ) {
-      Button(text("done")) { store.error = nil }
-    } message: {
-      Text(
-        text(
-          store.error as? TaskStore.StoreError == .refreshAfterSave
-            ? "error.refreshAfterSave" : "error.save"))
-    }
   }
 
   private var canQuickAdd: Bool {
@@ -202,13 +283,20 @@ struct HomeView: View {
   /// Full swipes run the first action; VoiceOver exposes both as row actions. The row keeps the
   /// system background: only that background becomes the rounded platter shown while swiping.
   private func taskRow(_ item: TaskItem, state: TaskRow.State) -> some View {
-    TaskRow(item: item, state: state, strings: text, toggle: { toggle(item, state: state) }) {
+    TaskRow(
+      item: item, state: state, strings: text,
+      domain: domainFilter == nil ? store.domains.first { $0.id == item.domainID } : nil,
+      toggle: { toggle(item, state: state) }
+    ) {
       quickFocused = false
       editor = EditorPresentation(item: item)
     }
-    .listRowInsets(EdgeInsets())
-    .listRowSeparatorTint(Theme.line)
-    .alignmentGuide(.listRowSeparatorLeading) { _ in 55 }
+    .taskListRowStyle()
+    .taskContextMenu(item, strings: text) {
+      nextActionItem = item
+    } edit: {
+      editor = EditorPresentation(item: item)
+    }
     .swipeActions(edge: .leading, allowsFullSwipe: true) {
       Button {
         toggle(item, state: state)
@@ -234,13 +322,16 @@ struct HomeView: View {
     }
   }
 
-  private enum EmptyKind { case first, done, archive }
+  private enum EmptyKind { case first, done, archive, domain }
 
   private func emptyState(kind: EmptyKind) -> some View {
-    let title =
-      kind == .first ? "empty.title" : kind == .done ? "empty.done.title" : "empty.archive.title"
-    let body =
-      kind == .first ? "empty.body" : kind == .done ? "empty.done.body" : "empty.archive.body"
+    let (title, body): (String, String) =
+      switch kind {
+      case .first: ("empty.title", "empty.body")
+      case .done: ("empty.done.title", "empty.done.body")
+      case .archive: ("empty.archive.title", "empty.archive.body")
+      case .domain: ("empty.domain.title", "empty.domain.body")
+      }
     return VStack(spacing: 18) {
       Image(systemName: kind == .archive ? "tray" : kind == .done ? "checkmark" : "text.badge.plus")
         .font(.system(size: 32, weight: .light))
@@ -293,7 +384,7 @@ struct HomeView: View {
         HStack(alignment: .bottom, spacing: 10) {
           Button {
             quickFocused = false
-            editor = EditorPresentation(initialTitle: quickTitle)
+            editor = EditorPresentation(initialTitle: quickTitle, domainID: domainFilter)
           } label: {
             Image(systemName: "plus").font(.system(size: 20, weight: .medium))
               .foregroundStyle(Theme.ink).frame(width: 52, height: 52)
@@ -310,6 +401,20 @@ struct HomeView: View {
               .submitLabel(.done).onSubmit(addQuickTask)
               .padding(.leading, 20).padding(.vertical, 14)
               .accessibilityIdentifier("quickAdd")
+            Button {
+              if canQuickAdd { addQuickIdea() } else {
+                quickFocused = false
+                ideaPresented = true
+              }
+            } label: {
+              Image(systemName: "lightbulb").font(.system(size: 17, weight: .medium))
+                .foregroundStyle(Theme.idea).frame(width: 40, height: 52)
+                .contentShape(Rectangle())
+            }
+            .buttonStyle(.plain)
+            .padding(.trailing, canQuickAdd ? 0 : 8)
+            .accessibilityLabel(text(canQuickAdd ? "quick.idea" : "idea.new"))
+            .accessibilityIdentifier("quickIdea")
             if canQuickAdd {
               Button(action: addQuickTask) {
                 Image(systemName: "arrow.up").font(.system(size: 17, weight: .semibold))
@@ -332,6 +437,133 @@ struct HomeView: View {
     }
     .animation(animation, value: canQuickAdd)
     .padding(.horizontal, Theme.barPadding).padding(.top, 8).padding(.bottom, 8)
+  }
+
+  // MARK: Dashboard
+
+  @ViewBuilder
+  private func prioritiesCard(now: Date) -> some View {
+    let priorities = store.items.filter {
+      !$0.isInbox && $0.isPriority(at: now, calendar: .current)
+        && $0.isActive(at: now, calendar: .current)
+    }
+    if !priorities.isEmpty {
+      VStack(alignment: .leading, spacing: 10) {
+        Label(text("priorities.title"), systemImage: "star.fill")
+          .font(.subheadline.weight(.semibold)).foregroundStyle(Theme.prepare)
+        ForEach(priorities) { item in
+          Button {
+            quickFocused = false
+            editor = EditorPresentation(item: item)
+          } label: {
+            VStack(alignment: .leading, spacing: 2) {
+              Text(item.title).font(.body.weight(.medium)).foregroundStyle(Theme.ink)
+              if !item.nextAction.isEmpty {
+                Text(item.nextAction).font(.footnote).foregroundStyle(Theme.secondary)
+                  .lineLimit(1)
+              }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+          }
+          .buttonStyle(.plain)
+          .accessibilityIdentifier("priority.\(item.title)")
+        }
+      }
+      .padding(16)
+      .frame(maxWidth: .infinity, alignment: .leading)
+      .background(Theme.prepare.opacity(0.08), in: Theme.card(20))
+      .accessibilityElement(children: .contain)
+      .accessibilityIdentifier("prioritiesCard")
+    }
+  }
+
+  private func dashboard(now: Date) -> some View {
+    let entries = Anticipation.entries(for: store.items, now: now, calendar: .current)
+    let upcoming = entries.filter {
+      $0.kind == .prepare || ($0.kind == .todo && $0.date != nil && $0.horizon <= .week)
+    }
+    let ideas = store.items.filter { $0.isInbox && $0.completedAt == nil }
+    let stale = store.domains.filter { $0.needsReview(at: now, calendar: .current) }.count
+    let reviewDone = settings.reviewDoneThisWeek(at: now)
+    let progress = settings.reviewProgress(at: now).count
+    let columns =
+      dynamicTypeSize.isAccessibilitySize
+      ? [GridItem(.flexible())] : [GridItem(.flexible(), spacing: 10), GridItem(.flexible())]
+    return LazyVGrid(columns: columns, spacing: 10) {
+      tile(.anticipation) {
+        DashboardTile(
+          title: text("anticipation.title"), value: "\(upcoming.count)",
+          detail: upcoming.first.map { entry in
+            entry.date.map { "\(entry.item.title) · \(text.dueDate($0, now: now))" }
+              ?? entry.item.title
+          } ?? text("anticipation.calm"),
+          symbol: "binoculars", tint: Theme.prepare,
+          highlighted: upcoming.contains { $0.kind == .prepare })
+      }
+      tile(.inbox) {
+        DashboardTile(
+          title: text("inbox.title"), value: "\(ideas.count)",
+          detail: ideas.isEmpty ? text("inbox.calm") : text.count("inbox.count", ideas.count),
+          symbol: "tray", tint: Theme.idea, highlighted: !ideas.isEmpty)
+      }
+      tile(.domains) {
+        DashboardTile(
+          title: text("domains.title"), value: "\(store.domains.count)",
+          detail: stale == 0 ? text("domains.calm") : text.count("domains.stale", stale),
+          symbol: "square.grid.2x2", tint: Theme.accent)
+      }
+      Button {
+        quickFocused = false
+        reviewPresented = true
+      } label: {
+        DashboardTile(
+          title: text("review.title"), value: reviewDone ? "✓" : "\(progress)/4",
+          detail: text(
+            reviewDone ? "review.done" : progress > 0 ? "review.resume" : "review.start"),
+          symbol: "checklist", tint: Theme.routine, highlighted: !reviewDone)
+      }
+      .buttonStyle(.plain)
+      .accessibilityIdentifier("openReview")
+    }
+  }
+
+  private func tile<Label: View>(_ route: AppRoute, @ViewBuilder label: () -> Label) -> some View {
+    Button {
+      quickFocused = false
+      path.append(route)
+    } label: {
+      label()
+    }
+    .buttonStyle(.plain)
+    .accessibilityIdentifier("open.\(route.rawValue)")
+  }
+
+  private func domainChips(now: Date) -> some View {
+    ScrollView(.horizontal, showsIndicators: false) {
+      HStack(spacing: 8) {
+        FilterChip(title: text("domain.all"), selected: domainFilter == nil) {
+          withAnimation(animation) { domainFilter = nil }
+        }
+        .accessibilityIdentifier("domainFilter.all")
+        ForEach(store.domains) { domain in
+          let count = store.items.filter {
+            $0.domainID == domain.id && !$0.isInbox && $0.isActive(at: now, calendar: .current)
+          }.count
+          FilterChip(
+            title: domain.name, symbol: domain.symbol, count: count,
+            selected: domainFilter == domain.id
+          ) {
+            withAnimation(animation) {
+              domainFilter = domainFilter == domain.id ? nil : domain.id
+            }
+          }
+          .accessibilityIdentifier("domainFilter.\(domain.name)")
+        }
+      }
+      .padding(.horizontal, 2)
+    }
+    .scrollClipDisabled()
   }
 
   private var reminderPrompt: some View {
@@ -365,9 +597,18 @@ struct HomeView: View {
     .background(Theme.accentSoft.opacity(0.7), in: Theme.card())
   }
 
+  private func addQuickIdea() {
+    store.perform {
+      try store.add(TaskDraft(title: quickTitle, domainID: domainFilter, isInbox: true))
+      quickTitle = ""
+      quickFocused = false
+      AccessibilityNotification.Announcement(text("idea.saved")).post()
+    }
+  }
+
   private func addQuickTask() {
     store.perform {
-      try store.add(title: quickTitle)
+      try store.add(TaskDraft(title: quickTitle, domainID: domainFilter))
       quickTitle = ""
       completedFilter = false
       quickFocused = false
@@ -432,17 +673,4 @@ private struct PendingUndo: Identifiable {
   var isDeletion: Bool {
     if case .deletion = kind { true } else { false }
   }
-}
-
-extension View {
-  /// A list row that renders its own content on the page background, without row chrome.
-  fileprivate func plainListRow() -> some View {
-    listRowInsets(EdgeInsets()).listRowBackground(Color.clear).listRowSeparator(.hidden)
-  }
-}
-
-private struct EditorPresentation: Identifiable {
-  let id = UUID()
-  var item: TaskItem? = nil
-  var initialTitle = ""
 }

@@ -21,7 +21,7 @@ struct TaskBackupTests {
     wrongFormat["format"] = "another.app"
     cases.append(wrongFormat)
     var future = original
-    future["version"] = 2
+    future["version"] = 3
     cases.append(future)
     let records = try #require(original["items"] as? [[String: Any]])
     var duplicate = original
@@ -33,6 +33,7 @@ struct TaskBackupTests {
       ["recurrence": ["interval": 100, "unit": "month"]],
       ["recurrence": ["interval": 1, "unit": "year"]],
       ["createdAt": 1e100],
+      ["leadDays": 400],
     ] as [[String: Any]] {
       var invalid = records[0]
       invalid["id"] = UUID().uuidString
@@ -61,5 +62,34 @@ struct TaskBackupTests {
     let restored = try TaskBackup.decode(backup.encoded())
     #expect(restored.items == items)
     #expect(restored.createdAt == completed)
+  }
+
+  @Test func backupKeepsDomainsAndAnticipationFields() throws {
+    let created = Date(timeIntervalSince1970: 1_780_000_000)
+    let domain = Domain(name: "Maison", symbol: "house", sortIndex: 0, createdAt: created)
+    var task = TaskItem(
+      title: "Week-end à deux", createdAt: created, domainID: domain.id,
+      nextAction: "Comparer trois destinations", dueDate: created.addingTimeInterval(86_400 * 20),
+      leadDays: 14)
+    task.priorityWeek = created
+    let idea = TaskItem(title: "Repeindre", createdAt: created, isInbox: true)
+    let backup = try TaskBackup(items: [task, idea], domains: [domain], createdAt: created)
+    let restored = try TaskBackup.decode(backup.encoded())
+    #expect(restored.items == [task, idea])
+    #expect(restored.domains == [domain])
+  }
+
+  @Test func versionOneBackupsStillRestoreWithEmptyNewFields() throws {
+    let json = """
+      {"format":"com.pierreteodoresco.taskomatic.backup","version":1,"createdAt":1780000000000,
+       "items":[{"id":"6F9619FF-8B86-D011-B42D-00C04FC964FF","title":"Café","note":"",
+       "createdAt":1780000000000,"cycleID":"7F9619FF-8B86-D011-B42D-00C04FC964FF"}]}
+      """
+    let backup = try TaskBackup.decode(Data(json.utf8))
+    let item = try #require(backup.items.first)
+    #expect(item.title == "Café")
+    #expect(item.domainID == nil && item.dueDate == nil && !item.isInbox)
+    #expect(item.nextAction.isEmpty && item.leadDays == 0)
+    #expect(backup.domains.isEmpty)
   }
 }

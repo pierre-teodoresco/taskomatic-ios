@@ -103,7 +103,8 @@ final class TaskomaticUITests: XCTestCase {
     XCTAssertEqual(quickAdd.value as? String, "Préparer le voyage")
     XCTAssertFalse(app.buttons["taskTitle.Préparer le voyage"].exists)
 
-    quickAdd.tap()
+    // Tap after the draft so typing continues at its end.
+    quickAdd.coordinate(withNormalizedOffset: CGVector(dx: 0.97, dy: 0.5)).tap()
     XCTAssertTrue(app.keyboards.firstMatch.waitForExistence(timeout: 3))
     quickAdd.typeText(" cet été")
     // Page controls must still work while dismissing the keyboard.
@@ -141,6 +142,8 @@ final class TaskomaticUITests: XCTestCase {
     app.buttons["saveTask"].tap()
     XCTAssertTrue(app.buttons["taskTitle.Arroser les plantes"].waitForExistence(timeout: 4))
     app.buttons["complete.Arroser les plantes"].tap()
+    // The waiting section sits below the home dashboard; lists load rows only when visible.
+    app.swipeUp()
     XCTAssertTrue(app.buttons["restore.Arroser les plantes"].waitForExistence(timeout: 3))
     let attachment = XCTAttachment(screenshot: app.screenshot())
     attachment.name = "French recurring task waiting"
@@ -275,7 +278,7 @@ final class TaskomaticUITests: XCTestCase {
     ]
     app.launch()
     app.buttons["newTaskDetails"].tap()
-    app.buttons["editRecurrence"].tap()
+    openRecurrence(in: app)
     let weekly = app.buttons["repeat.weekly"]
     XCTAssertTrue(weekly.waitForExistence(timeout: 5))
     // Hit the empty trailing portion of the card, independently of the label's bounds.
@@ -283,7 +286,7 @@ final class TaskomaticUITests: XCTestCase {
       .withOffset(CGVector(dx: app.frame.maxX - 32, dy: weekly.frame.midY)).tap()
     XCTAssertTrue(app.buttons["editRecurrence"].waitForExistence(timeout: 3))
 
-    app.buttons["editRecurrence"].tap()
+    openRecurrence(in: app)
     XCTAssertTrue(weekly.waitForExistence(timeout: 3))
     XCTAssertTrue(weekly.isSelected)
     XCTAssertFalse(app.buttons["repeat.monthly"].isSelected)
@@ -297,10 +300,34 @@ final class TaskomaticUITests: XCTestCase {
     app.coordinate(withNormalizedOffset: .zero)
       .withOffset(CGVector(dx: 28, dy: monthly.frame.midY)).tap()
     XCTAssertTrue(app.buttons["editRecurrence"].waitForExistence(timeout: 3))
-    app.buttons["editRecurrence"].tap()
+    openRecurrence(in: app)
     XCTAssertTrue(monthly.waitForExistence(timeout: 3))
     XCTAssertTrue(monthly.isSelected)
     XCTAssertFalse(weekly.isSelected)
+  }
+
+  /// The recurrence row sits below the organization section, often under the keyboard.
+  @MainActor
+  private func openRecurrence(in app: XCUIApplication) {
+    let row = app.buttons["editRecurrence"]
+    XCTAssertTrue(row.waitForExistence(timeout: 5))
+    let keyboard = app.keyboards.firstMatch
+    func visible() -> Bool {
+      row.isHittable && (!keyboard.exists || row.frame.maxY < keyboard.frame.minY - 8)
+    }
+    for _ in 0..<6 where !visible() {
+      // A slow drag above the keyboard scrolls the form; a flick can bounce back.
+      let origin = app.coordinate(withNormalizedOffset: .zero)
+      let start = keyboard.exists ? keyboard.frame.minY - 90 : app.frame.height * 0.7
+      origin.withOffset(CGVector(dx: app.frame.midX, dy: start))
+        .press(
+          forDuration: 0.1,
+          thenDragTo: origin.withOffset(CGVector(dx: app.frame.midX, dy: start - 250)),
+          withVelocity: .slow, thenHoldForDuration: 0.3)
+    }
+    XCTAssertTrue(visible())
+    // XCUI's own scroll-to-visible fights the keyboard here; tap where the row is drawn.
+    row.coordinate(withNormalizedOffset: CGVector(dx: 0.5, dy: 0.5)).tap()
   }
 
   @MainActor

@@ -50,6 +50,8 @@ public struct ReminderPlan: Equatable, Sendable {
     tasks: [TaskItem], schedule: ReminderSchedule, now: Date, calendar: Calendar,
     limit: Int = 60
   ) -> ReminderPlan {
+    // Ideas waiting in the inbox are not tasks yet; they have their own optional reminder.
+    let tasks = tasks.filter { !$0.isInbox }
     let active = tasks.filter { $0.isActive(at: now, calendar: calendar) }
     guard schedule.enabled, !schedule.weekdays.isEmpty, limit > 0 else {
       return ReminderPlan(reminders: [], coverageUntil: nil)

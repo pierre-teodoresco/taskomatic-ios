@@ -76,6 +76,8 @@ struct SettingsView: View {
             if settings.remindersEnabled { reminderStatus }
           }
 
+          anticipationSection
+
           VStack(alignment: .leading, spacing: 12) {
             SectionCaption(title: text("settings.appearance"))
             Surface {
@@ -160,6 +162,108 @@ struct SettingsView: View {
     .tint(Theme.accent)
     .presentationDragIndicator(.visible)
     .task { await runtime.notifications.refreshAuthorization() }
+  }
+
+  /// Optional reminders that help look ahead. Each one asks for permission when enabled.
+  private var anticipationSection: some View {
+    @Bindable var settings = settings
+    return VStack(alignment: .leading, spacing: 12) {
+      SectionCaption(title: text("settings.anticipation"))
+      Surface {
+        VStack(alignment: .leading, spacing: 18) {
+          noticeToggle(
+            "settings.notice.review", body: "settings.notice.review.body",
+            value: $settings.reviewReminder, id: "reviewReminderToggle")
+          if settings.reviewReminder {
+            HStack {
+              Picker(text("settings.notice.day"), selection: $settings.reviewWeekday) {
+                ForEach(1...7, id: \.self) { day in
+                  Text(weekdayName(day)).tag(day)
+                }
+              }
+              .accessibilityIdentifier("reviewWeekday")
+              Spacer()
+              DatePicker(
+                text("settings.time"), selection: $settings.reviewTime,
+                displayedComponents: .hourAndMinute
+              )
+              .labelsHidden()
+            }
+            .font(.subheadline)
+          }
+          Divider().overlay(Theme.line)
+          noticeToggle(
+            "settings.notice.due", body: "settings.notice.due.body",
+            value: $settings.dueReminders, id: "dueRemindersToggle")
+          Divider().overlay(Theme.line)
+          noticeToggle(
+            "settings.notice.inbox", body: "settings.notice.inbox.body",
+            value: $settings.inboxReminder, id: "inboxReminderToggle")
+          Divider().overlay(Theme.line)
+          noticeToggle(
+            "settings.notice.priorities", body: "settings.notice.priorities.body",
+            value: $settings.prioritiesReminder, id: "prioritiesReminderToggle")
+          Divider().overlay(Theme.line)
+          Toggle(
+            isOn: Binding(
+              get: { settings.calendarEnabled },
+              set: { enabled in
+                Task {
+                  settings.calendarEnabled =
+                    enabled ? await runtime.calendar.requestAccess() : false
+                  runtime.calendar.load()
+                }
+              })
+          ) {
+            VStack(alignment: .leading, spacing: 5) {
+              Text(text("settings.calendar")).font(.body.weight(.medium))
+              Text(text("settings.calendar.body")).font(.footnote)
+                .foregroundStyle(Theme.secondary)
+            }
+          }
+          .tint(Theme.accent)
+          .accessibilityIdentifier("calendarToggle")
+          if settings.calendarEnabled && !runtime.calendar.hasAccess {
+            Text(text("settings.calendar.denied")).font(.footnote).foregroundStyle(Theme.secondary)
+          }
+        }
+        .padding(20)
+      }
+      Text(text("settings.anticipation.footer")).font(.footnote).foregroundStyle(Theme.secondary)
+        .padding(.horizontal, 4)
+    }
+  }
+
+  private func noticeToggle(_ title: String, body: String, value: Binding<Bool>, id: String)
+    -> some View
+  {
+    Toggle(
+      isOn: Binding(
+        get: { value.wrappedValue },
+        set: { enabled in
+          value.wrappedValue = enabled
+          guard enabled else { return }
+          Task {
+            if runtime.notifications.authorization == .notDetermined {
+              _ = await runtime.notifications.requestAuthorization()
+            }
+            await runtime.reschedule()
+          }
+        })
+    ) {
+      VStack(alignment: .leading, spacing: 5) {
+        Text(text(title)).font(.body.weight(.medium))
+        Text(text(body)).font(.footnote).foregroundStyle(Theme.secondary)
+      }
+    }
+    .tint(Theme.accent)
+    .accessibilityIdentifier(id)
+  }
+
+  private func weekdayName(_ day: Int) -> String {
+    var calendar = Calendar.current
+    calendar.locale = text.locale
+    return calendar.weekdaySymbols[day - 1].capitalized(with: text.locale)
   }
 
   private var languageLayout: AnyLayout {

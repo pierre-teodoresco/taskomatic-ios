@@ -48,6 +48,6 @@ struct TaskomaticApp: App {
   private var configurationKey: String {
     let settings = runtime.settings
     return
-      "\(settings.remindersEnabled)-\(settings.reminderHour)-\(settings.reminderMinute)-\(settings.weekdays.sorted())-\(settings.language)"
+      "\(settings.remindersEnabled)-\(settings.reminderHour)-\(settings.reminderMinute)-\(settings.weekdays.sorted())-\(settings.language)-\(settings.noticePreferences)"
   }
 }

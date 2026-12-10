@@ -9,6 +9,9 @@ final class AppRuntime {
   static let shared = AppRuntime()
   let settings: AppSettings
   let notifications = NotificationService()
+  let calendar = CalendarService()
+  /// A destination requested by a tapped notification, consumed by the home screen.
+  var route: AppRoute?
   private(set) var store: TaskStore?
   private(set) var storageError: Error?
   private(set) var cloudAvailable: Bool?
@@ -49,11 +52,12 @@ final class AppRuntime {
         await self.reschedule()
       } catch { store.error = error }
     }
+    notifications.onOpen = { [weak self] route in self?.route = route }
   }
 
   func loadStore() {
     do {
-      let schema = Schema([TaskRecord.self])
+      let schema = Schema(TaskStore.models)
       let configuration: ModelConfiguration
       #if DEBUG && targetEnvironment(simulator)
         let arguments = ProcessInfo.processInfo.arguments
@@ -79,7 +83,13 @@ final class AppRuntime {
             ? .private("iCloud.com.pierreteodoresco.taskomatic") : .none)
       #endif
       let container = try ModelContainer(for: schema, configurations: [configuration])
-      store = try TaskStore(container: container)
+      let store = try TaskStore(container: container)
+      if !settings.domainsSeeded {
+        let strings = settings.strings
+        store.seedDefaultDomains { strings("domain.default.\($0)") }
+        if store.error == nil { settings.domainsSeeded = true }
+      }
+      self.store = store
       storageError = nil
     } catch { storageError = error }
   }
@@ -105,6 +115,7 @@ final class AppRuntime {
       enabled: settings.remindersEnabled, hour: settings.reminderHour,
       minute: settings.reminderMinute, weekdays: settings.weekdays)
     await notifications.reschedule(
-      tasks: store.items, schedule: schedule, strings: settings.strings)
+      tasks: store.items, schedule: schedule, notices: settings.noticePreferences,
+      strings: settings.strings)
   }
 }

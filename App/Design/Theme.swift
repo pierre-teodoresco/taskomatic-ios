@@ -10,6 +10,21 @@ enum Theme {
   static let onAccent = Color("OnAccent")
   static let accentSoft = Color("AccentSoft")
   static let line = Color("Line")
+  /// Kind colors distinguish preparation, routines and ideas from plain tasks.
+  /// Dark variants are lighter so text keeps at least 4.5:1 contrast in both appearances.
+  static let prepare = adaptive(light: 0xC2410C, dark: 0xFB923C)
+  static let routine = adaptive(light: 0x0F766E, dark: 0x2DD4BF)
+  static let idea = adaptive(light: 0xA16207, dark: 0xFACC15)
+
+  private static func adaptive(light: UInt32, dark: UInt32) -> Color {
+    func color(_ hex: UInt32) -> UIColor {
+      UIColor(
+        red: CGFloat((hex >> 16) & 0xFF) / 255, green: CGFloat((hex >> 8) & 0xFF) / 255,
+        blue: CGFloat(hex & 0xFF) / 255, alpha: 1)
+    }
+    return Color(
+      uiColor: UIColor { $0.userInterfaceStyle == .dark ? color(dark) : color(light) })
+  }
   /// Background of screens built on a plain `List`, matching the system row background so
   /// rows blend in and a swiped row reads as a rounded platter, as in Messages and Mail.
   static let listCanvas = Color(uiColor: .systemBackground)

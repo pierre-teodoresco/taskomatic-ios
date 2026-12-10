@@ -8,7 +8,7 @@ import XCTest
 final class TaskStoreTests: XCTestCase {
   func testRecurrenceEditPreservesCompletionMadeAfterTheEditorOpened() throws {
     let container = try ModelContainer(
-      for: TaskRecord.self,
+      for: TaskRecord.self, DomainRecord.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
     let local = try TaskStore(container: container)
     try local.add(title: "Plantes", recurrence: Recurrence(interval: 1, unit: .week))
@@ -27,7 +27,7 @@ final class TaskStoreTests: XCTestCase {
     let now = completed.addingTimeInterval(10 * 86_400)
     for recurrence in [nil, Recurrence(interval: 1, unit: .month)] as [Recurrence?] {
       let container = try ModelContainer(
-        for: TaskRecord.self,
+        for: TaskRecord.self, DomainRecord.self,
         configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
       let store = try TaskStore(container: container)
       try store.add(title: "Plantes", recurrence: Recurrence(interval: 1, unit: .week))
@@ -45,7 +45,7 @@ final class TaskStoreTests: XCTestCase {
 
   func testUndoingADeletionRestoresTheSameTask() throws {
     let container = try ModelContainer(
-      for: TaskRecord.self,
+      for: TaskRecord.self, DomainRecord.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
     let store = try TaskStore(container: container)
     try store.add(
@@ -73,11 +73,11 @@ final class TaskStoreTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let url = directory.appending(path: "readonly.store")
     let writable = try ModelContainer(
-      for: TaskRecord.self, configurations: ModelConfiguration(url: url, cloudKitDatabase: .none))
+      for: TaskRecord.self, DomainRecord.self, configurations: ModelConfiguration(url: url, cloudKitDatabase: .none))
     let original = try TaskStore(container: writable)
     try original.add(title: "Keep this task")
     let readonly = try ModelContainer(
-      for: TaskRecord.self,
+      for: TaskRecord.self, DomainRecord.self,
       configurations: ModelConfiguration(url: url, allowsSave: false, cloudKitDatabase: .none))
     let store = try TaskStore(container: readonly)
     let backup = try TaskBackup(items: [
@@ -95,7 +95,7 @@ final class TaskStoreTests: XCTestCase {
     defer { try? FileManager.default.removeItem(at: directory) }
     let url = directory.appending(path: "tasks.store")
     let container = try ModelContainer(
-      for: TaskRecord.self,
+      for: TaskRecord.self, DomainRecord.self,
       configurations: ModelConfiguration(url: url, cloudKitDatabase: .none))
     let store = try TaskStore(container: container)
     let existingID = try store.add(title: "Original", note: "Keep me")
@@ -120,7 +120,7 @@ final class TaskStoreTests: XCTestCase {
     XCTAssertEqual(try store.restoreBackup(backup), 2)
     XCTAssertEqual(try store.restoreBackup(backup), 0)
     let reopenedContainer = try ModelContainer(
-      for: TaskRecord.self,
+      for: TaskRecord.self, DomainRecord.self,
       configurations: ModelConfiguration(url: url, cloudKitDatabase: .none))
     let reopened = try TaskStore(container: reopenedContainer)
     XCTAssertEqual(reopened.items.count, 3)
@@ -138,7 +138,7 @@ final class TaskStoreTests: XCTestCase {
 
   func testCompletingATaskPreservesContentEditedByAnotherContext() throws {
     let container = try ModelContainer(
-      for: TaskRecord.self,
+      for: TaskRecord.self, DomainRecord.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
     let firstDevice = try TaskStore(container: container)
     let id = try firstDevice.add(title: "Coffee")
@@ -156,7 +156,7 @@ final class TaskStoreTests: XCTestCase {
 
   func testUndoPreservesEditsAndRejectsAnOldNotificationAction() throws {
     let container = try ModelContainer(
-      for: TaskRecord.self,
+      for: TaskRecord.self, DomainRecord.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
     let store = try TaskStore(container: container)
     try store.add(title: "Plants", recurrence: Recurrence(interval: 1, unit: .week))
@@ -179,7 +179,7 @@ final class TaskStoreTests: XCTestCase {
 
   func testEditingOnlyATitlePreservesANewerNoteAndCompletion() throws {
     let container = try ModelContainer(
-      for: TaskRecord.self,
+      for: TaskRecord.self, DomainRecord.self,
       configurations: ModelConfiguration(isStoredInMemoryOnly: true, cloudKitDatabase: .none))
     let local = try TaskStore(container: container)
     try local.add(title: "Coffee", note: "Original note")
